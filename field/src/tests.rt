@@ -1,0 +1,129 @@
+// Copyright 2026 The p384-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Known results, which Python's integers gave, in the field of P-384 and modulo its order
+
+use super::*;
+
+/// The largest number, less a small one
+fn near_the_top(less: u64) -> Limbs
+    ensures { result ≡ 2 ^ 384 - 1 - less }
+{
+    Limbs::new(u64::MAX - less, u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX)
+}
+
+/// Numbers, and what the operations give for them
+#[derive(Clone, Copy)]
+struct Case {
+    modulus: Limbs,
+    a: Limbs,
+    b: Limbs,
+    sum: Limbs,
+    difference: Limbs,
+    product: Limbs,
+    inverse: Limbs,
+    power: Limbs,
+}
+
+fn agrees(case: &Case) -> bool
+    requires { specs.IsModulus case.now.modulus }
+{
+    let field = Field::new(case.modulus);
+    let a = field.element(case.a);
+    let b = field.element(case.b);
+    let one = Limbs::new(1, 0, 0, 0, 0, 0);
+    let is = |x: Limbs, y: Limbs| field.number(x).is(y);
+    is(field.add(a, b), case.sum)
+        && is(field.sub(a, b), case.difference)
+        && is(field.sub(b, a), field.number(field.neg(field.element(case.difference))))
+        && is(field.mul(a, b), case.product)
+        && is(field.square(a), field.number(field.pow(a, Limbs::new(2, 0, 0, 0, 0, 0))))
+        && is(field.invert(a), case.inverse)
+        && is(field.mul(a, field.invert(a)), one)
+        && is(field.pow(a, case.b), case.power)
+        && is(field.pow(a, Limbs::new(0, 0, 0, 0, 0, 0)), one)
+}
+
+/// The field of P-384
+#[test]
+fn of_p384_p()
+    panics_only_if { ⊤ }
+{
+    let case = Case {
+        modulus: Limbs::new(0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe,
+            0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff),
+        a: Limbs::new(0xf2a74de452e6b438, 0x6513270e269e0d37, 0x0c5c7fd0a6a3a450,
+            0xd23f0824128b2f33, 0x1818e811892f902b, 0x9531985d5d9dc9f8),
+        b: Limbs::new(0xe8e25d940ed90475, 0x36f675cc81e74ef5, 0x1600a35a099950d8,
+            0x6b0d549b6f03675a, 0x3d9c172411e20b8f, 0x8d116ece1738f7d9),
+        sum: Limbs::new(0xdb89ab7761bfb8ae, 0x9c099cdba8855c2d, 0x225d232ab03cf529,
+            0x3d4c5cbf818e968d, 0x55b4ff359b119bbb, 0x2243072b74d6c1d1),
+        difference: Limbs::new(0x09c4f050440dafc3, 0x2e1cb141a4b6be42, 0xf65bdc769d0a5378,
+            0x6731b388a387c7d8, 0xda7cd0ed774d849c, 0x0820298f4664d21e),
+        product: Limbs::new(0x79a6b0fcdc764df5, 0x3767b01bd5c63153, 0x22c5fce9fde88496,
+            0x37c07d6392597ce3, 0x5ee4a73865255acb, 0xd667ba4666de500a),
+        inverse: Limbs::new(0x863e4bb5b4ad09e3, 0x2167ac9ac1fdfdd1, 0x49baafac8746e8ef,
+            0xb1b5438c110b7afe, 0xad3a9eac8bc12972, 0x3d25fadece36d4b6),
+        power: Limbs::new(0xf9f0038eea648354, 0xd0f9f05635e5b4aa, 0x1d3d0d636466b967,
+            0x057afd188b1444fa, 0xd912f24ebb06397b, 0x3121ce3c7cc28279),
+    };
+    assert!(agrees(&case));
+}
+
+/// Modulo the order of P-384
+#[test]
+fn of_p384_n()
+    panics_only_if { ⊤ }
+{
+    let case = Case {
+        modulus: Limbs::new(0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf,
+            0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff),
+        a: Limbs::new(0x0f21ddb66cad4a26, 0x90c192cfd3ac94af, 0xf28c105d1fb17c23,
+            0xa170b33839263059, 0x953f48f1a09f76b5, 0x0fd630f1f29d0da9),
+        b: Limbs::new(0x95e60af593bd04cf, 0x0cb1e29c658cda14, 0x3898d190f9ebdacc,
+            0x8e81973e0becd7b0, 0x2217beaddbc496cb, 0x6b4cb2424a23d596),
+        sum: Limbs::new(0xa507e8ac006a4ef5, 0x9d73756c39396ec3, 0x2b24e1ee199d56ef,
+            0x2ff24a764513080a, 0xb757079f7c640d81, 0x7b22e3343cc0e33f),
+        difference: Limbs::new(0x6627ec2ba5b56eca, 0xdc29bde5b6d06215, 0x81568c4e19fccf36,
+            0x12ef1bfa2d3958a9, 0x73278a43c4dadfea, 0xa4897eafa8793813),
+        product: Limbs::new(0xe793c7d06f5c2bf7, 0x21bfc183408d09da, 0x43773c45c7d2805b,
+            0xd0b973b6a76e98ce, 0xe1723f1fd3b7d46c, 0x7dab17398caee405),
+        inverse: Limbs::new(0xbf25f7159d2e2a66, 0xd3d22631e5eb4cdb, 0xf43c73d7f4849dfc,
+            0x90bbff73d3a4ba1b, 0x481a75aaf1a64ed9, 0x9f1609749fffc057),
+        power: Limbs::new(0x3159e5faebf38cfd, 0x8024420692483376, 0x7ec3a32b3055a684,
+            0x4d5ff9d4c396b483, 0x877e676cf3f532ee, 0x252ab5847f9b1045),
+    };
+    assert!(agrees(&case));
+}
+
+/// Not a prime: 2^384 - 1, with the largest number below it
+#[test]
+fn of_the_largest_modulus()
+    panics_only_if { ⊤ }
+{
+    let field = Field::new(near_the_top(0));
+    let a = field.element(near_the_top(1));
+    assert!(field.number(field.square(a)).is(Limbs::new(1, 0, 0, 0, 0, 0)));
+    assert!(field.number(field.add(a, a)).is(near_the_top(2)));
+    assert!(field.is_zero(field.add(a, field.one())));
+    assert!(field.is_zero(field.element(near_the_top(0))));
+}
+
+#[test]
+fn of_bytes()
+    panics_only_if { ⊤ }
+{
+    let p = Limbs::new(0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe,
+        0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let field = Field::new(p);
+    let mut bytes = p.to_be_bytes();
+    assert!(field.read(&bytes, 0).is_none());
+    bytes[47] -= 1;
+    match field.read(&bytes, 0) {
+        Some(a) => {
+            assert!(field.is_same(a, field.neg(field.one())));
+            assert!(field.to_be_bytes(a) == bytes);
+        }
+        None => assert!(false),
+    }
+}

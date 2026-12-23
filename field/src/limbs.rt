@@ -1,0 +1,181 @@
+// Copyright 2026 The p384-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Numbers of 384 bits in six limbs, the lowest first
+
+use core::slice::{chunk_at_mut, copy_chunk_at};
+use std::marker::Model;
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian };
+
+/// A number below 2^384
+#[derive(Clone, Copy)]
+pub struct Limbs {
+    pub(crate) w0: u64,
+    pub(crate) w1: u64,
+    pub(crate) w2: u64,
+    pub(crate) w3: u64,
+    pub(crate) w4: u64,
+    pub(crate) w5: u64,
+}
+
+impl Model for Limbs {
+    ghost Value = { ℕ };
+    ghost Limbs = { λ w0 w1 w2 w3 w4 w5. specs.number w0 w1 w2 w3 w4 w5 };
+}
+
+/// One bit more
+#[derive(Clone, Copy)]
+pub(crate) struct Wide {
+    pub(crate) low: Limbs,
+    pub(crate) high: bool,
+}
+
+impl Model for Wide {
+    ghost Value = { ℕ };
+    ghost Wide = { λ low high. low + cond high (2 ^ 384) 0 };
+}
+
+impl Limbs {
+    #[inline(always)]
+    pub const fn new(w0: u64, w1: u64, w2: u64, w3: u64, w4: u64, w5: u64) -> Limbs
+        ensures { result ≡ specs.number w0 w1 w2 w3 w4 w5 }
+    {
+        Limbs { w0, w1, w2, w3, w4, w5 }
+    }
+
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { self.now < 2 ^ 384 }
+    {
+        let _w0 = self.w0;
+    }
+
+    /// The number whose 48 bytes start at `at`, the highest first
+    #[inline]
+    pub fn read(bytes: &[u8], at: usize) -> Limbs
+        requires { at + 48 ≤ length bytes.now }
+        ensures { result ≡ of_big_endian (take 48 (drop at bytes.now)) }
+    {
+        Limbs {
+            w5: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at)),
+            w4: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at + 8)),
+            w3: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at + 16)),
+            w2: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at + 24)),
+            w1: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at + 32)),
+            w0: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at + 40)),
+        }
+    }
+
+    /// Writes the 48 bytes from `at` on.
+    #[inline]
+    pub fn write(self, bytes: &mut [u8], at: usize)
+        requires { at + 48 ≤ length bytes.old }
+        ensures { bytes.new ≡ take at bytes.old ++ big_endian 48 self ++ drop (at + 48) bytes.old }
+    {
+        *chunk_at_mut::<u8, 8>(bytes, at) = self.w5.to_be_bytes();
+        *chunk_at_mut::<u8, 8>(bytes, at + 8) = self.w4.to_be_bytes();
+        *chunk_at_mut::<u8, 8>(bytes, at + 16) = self.w3.to_be_bytes();
+        *chunk_at_mut::<u8, 8>(bytes, at + 24) = self.w2.to_be_bytes();
+        *chunk_at_mut::<u8, 8>(bytes, at + 32) = self.w1.to_be_bytes();
+        *chunk_at_mut::<u8, 8>(bytes, at + 40) = self.w0.to_be_bytes();
+    }
+
+    pub fn to_be_bytes(self) -> [u8; 48]
+        ensures { result ≡ big_endian 48 self }
+    {
+        let mut bytes = [0; 48];
+        self.write(&mut bytes, 0);
+        bytes
+    }
+
+    /// The limb of bits 64 i to 64 i + 63
+    #[inline]
+    fn limb(self, i: u32) -> u64
+        requires { i < 6 }
+        ensures { result ≡ self / 2 ^ (64 * i) % 2 ^ 64 }
+    {
+        match i {
+            0 => self.w0,
+            1 => self.w1,
+            2 => self.w2,
+            3 => self.w3,
+            4 => self.w4,
+            _ => self.w5,
+        }
+    }
+
+    /// `width` bits from bit `at` on, which lie in one limb
+    #[inline]
+    pub fn bits(self, at: u32, width: u32) -> u64
+        requires { (at < 384) × (at % 64 + width ≤ 64) × (0 < width) × (width < 64) }
+        ensures { result ≡ self / 2 ^ at % 2 ^ width }
+    {
+        (self.limb(at / 64) >> (at % 64)) & ((1u64 << width) - 1)
+    }
+
+    #[inline]
+    pub fn is_zero(self) -> bool
+        ensures { result ≡ eqb self 0 }
+    {
+        self.w0 | self.w1 | self.w2 | self.w3 | self.w4 | self.w5 == 0
+    }
+
+    #[inline]
+    pub fn is(self, other: Limbs) -> bool
+        ensures { result ≡ eqb self other }
+    {
+        self.w0 == other.w0 && self.w1 == other.w1 && self.w2 == other.w2 && self.w3 == other.w3
+            && self.w4 == other.w4 && self.w5 == other.w5
+    }
+
+    /// Whether this number is below the other
+    #[inline]
+    pub fn is_below(self, other: Limbs) -> bool
+        ensures { result ≡ ltb self other }
+    {
+        self.bounded();
+        other.bounded();
+        let (difference, below) = self.minus(other);
+        difference.bounded();
+        below
+    }
+
+    /// The difference of a number and one that isn't larger
+    #[inline]
+    pub fn difference(self, other: Limbs) -> Limbs
+        requires { other ≤ self }
+        ensures { result ≡ self - other }
+    {
+        let (difference, _) = self.minus(other);
+        difference.bounded();
+        difference
+    }
+
+    #[inline(always)]
+    pub(crate) fn plus(self, other: Limbs) -> Wide
+        ensures { result ≡ self + other }
+    {
+        let (w0, c) = self.w0.carrying_add(other.w0, false);
+        let (w1, c) = self.w1.carrying_add(other.w1, c);
+        let (w2, c) = self.w2.carrying_add(other.w2, c);
+        let (w3, c) = self.w3.carrying_add(other.w3, c);
+        let (w4, c) = self.w4.carrying_add(other.w4, c);
+        let (w5, c) = self.w5.carrying_add(other.w5, c);
+        Wide { low: Limbs { w0, w1, w2, w3, w4, w5 }, high: c }
+    }
+
+    /// The difference, and whether it went below 0
+    #[inline(always)]
+    pub fn minus(self, other: Limbs) -> (Limbs, bool)
+        ensures { result.0 + other ≡ self + cond result.1 (2 ^ 384) 0 }
+    {
+        let (w0, b) = self.w0.borrowing_sub(other.w0, false);
+        let (w1, b) = self.w1.borrowing_sub(other.w1, b);
+        let (w2, b) = self.w2.borrowing_sub(other.w2, b);
+        let (w3, b) = self.w3.borrowing_sub(other.w3, b);
+        let (w4, b) = self.w4.borrowing_sub(other.w4, b);
+        let (w5, b) = self.w5.borrowing_sub(other.w5, b);
+        (Limbs { w0, w1, w2, w3, w4, w5 }, b)
+    }
+}

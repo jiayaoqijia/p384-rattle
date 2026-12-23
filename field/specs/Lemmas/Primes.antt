@@ -1,0 +1,127 @@
+-- Copyright 2026 The p384-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The prime behind the curve P-384, with the primes that its proof needs
+--
+-- `pocklington` takes a number a, and primes whose product divides n - 1 and has a square above n. The factors of the
+-- large numbers minus one were found by trial division, Pollard's rho and Lenstra's elliptic curves; only the check
+-- here counts. The order n of P-384 needs no proof that it is a prime: nothing here divides by it.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.field.specs use IsPrime
+from Rattle.field.specs.Lemmas.Pocklington use with_prime, no_primes, pocklington, power, small-prime
+from native.Gcd use gcd
+from std.List use [], ◌∷◌
+from std.Path use refl
+
+prime-211 : IsPrime 211
+prime-211 = small-prime 211 refl
+
+prime-19 : IsPrime 19
+prime-19 = small-prime 19 refl
+
+prime-5 : IsPrime 5
+prime-5 = small-prime 5 refl
+
+prime-105957871 : IsPrime 105957871
+unfolding gcd power
+prime-105957871 =
+    pocklington _ 2 (211 ∷ 19 ∷ 5 ∷ [])
+      (with_prime prime-211 (with_prime prime-19 (with_prime prime-5 no_primes))) refl
+
+prime-181 : IsPrime 181
+prime-181 = small-prime 181 refl
+
+prime-7 : IsPrime 7
+prime-7 = small-prime 7 refl
+
+prime-q1 : IsPrime 529709925838459440593
+unfolding gcd power
+prime-q1 =
+    pocklington _ 2 (105957871 ∷ 181 ∷ 7 ∷ [])
+      (with_prime prime-105957871 (with_prime prime-181 (with_prime prime-7 no_primes))) refl
+
+prime-13 : IsPrime 13
+prime-13 = small-prime 13 refl
+
+prime-2 : IsPrime 2
+prime-2 = small-prime 2 refl
+
+prime-599 : IsPrime 599
+unfolding gcd power
+prime-599 =
+    pocklington _ 7 (13 ∷ 2 ∷ [])
+      (with_prime prime-13 (with_prime prime-2 no_primes)) refl
+
+prime-59 : IsPrime 59
+prime-59 = small-prime 59 refl
+
+prime-513928823 : IsPrime 513928823
+unfolding gcd power
+prime-513928823 =
+    pocklington _ 2 (599 ∷ 59 ∷ [])
+      (with_prime prime-599 (with_prime prime-59 no_primes)) refl
+
+prime-53448597593 : IsPrime 53448597593
+unfolding gcd power
+prime-53448597593 =
+    pocklington _ 2 (513928823 ∷ [])
+      (with_prime prime-513928823 no_primes) refl
+
+prime-1357291859799823621 : IsPrime 1357291859799823621
+unfolding gcd power
+prime-1357291859799823621 =
+    pocklington _ 2 (53448597593 ∷ [])
+      (with_prime prime-53448597593 no_primes) refl
+
+prime-271 : IsPrime 271
+prime-271 = small-prime 271 refl
+
+prime-3253 : IsPrime 3253
+unfolding gcd power
+prime-3253 =
+    pocklington _ 2 (271 ∷ [])
+      (with_prime prime-271 no_primes) refl
+
+prime-312289 : IsPrime 312289
+unfolding gcd power
+prime-312289 =
+    pocklington _ 2 (3253 ∷ [])
+      (with_prime prime-3253 no_primes) refl
+
+prime-17 : IsPrime 17
+prime-17 = small-prime 17 refl
+
+prime-3 : IsPrime 3
+prime-3 = small-prime 3 refl
+
+prime-38557 : IsPrime 38557
+unfolding gcd power
+prime-38557 =
+    pocklington _ 2 (17 ∷ 7 ∷ 3 ∷ [])
+      (with_prime prime-17 (with_prime prime-7 (with_prime prime-3 no_primes))) refl
+
+prime-233 : IsPrime 233
+prime-233 = small-prime 233 refl
+
+prime-8389 : IsPrime 8389
+unfolding gcd power
+prime-8389 =
+    pocklington _ 2 (233 ∷ [])
+      (with_prime prime-233 no_primes) refl
+
+prime-q2 : IsPrime
+    19173790298027098165721053155794528970226934547887232785722672956982046098136719667167519737147526097
+unfolding gcd power
+prime-q2 =
+    pocklington _ 2 (529709925838459440593 ∷ 1357291859799823621 ∷ 312289 ∷ 38557 ∷ 8389 ∷ [])
+      (with_prime prime-q1 (with_prime prime-1357291859799823621 (with_prime prime-312289 (with_prime prime-38557
+        (with_prime prime-8389 no_primes))))) refl
+
+pub prime-p384-p : IsPrime
+    0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff
+unfolding gcd power
+prime-p384-p =
+    pocklington _ 2 (
+        19173790298027098165721053155794528970226934547887232785722672956982046098136719667167519737147526097 ∷ [])
+      (with_prime prime-q2 no_primes) refl

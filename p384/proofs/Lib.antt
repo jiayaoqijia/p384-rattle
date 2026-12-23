@@ -1,0 +1,19 @@
+-- Copyright 2026 The p384-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The default tactic. The files below have the goals that it leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub mod Signature
+pub from Signature use *
+pub mod Points
+pub from Points use *
+pub mod Keys
+pub from Keys use *
+pub mod Hashes
+pub from Hashes use *
+
+pub ruleset default_tactic = auto

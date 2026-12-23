@@ -1,0 +1,74 @@
+// Copyright 2026 The p384-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What a field has to know of its modulus
+
+use crate::limbs::Wide;
+use crate::{Field, Limbs};
+
+/// A step of Newton's iteration for 1 / w modulo 2^64. It doubles how many of the lowest bits are right.
+#[inline]
+fn refined(w: u64, x: u64) -> u64
+    ensures {
+        (k : ℕ) → k ≤ 32 → w * x % 2 ^ k ≡ 1 % 2 ^ k → w * result % (2 ^ k * 2 ^ k) ≡ 1 % (2 ^ k * 2 ^ k)
+    }
+{
+    x.wrapping_mul(2u64.wrapping_sub(w.wrapping_mul(x)))
+}
+
+/// -1 / w modulo 2^64
+fn negated_inverse(w: u64) -> u64
+    requires { w % 2 ≡ 1 }
+    ensures { (w * result + 1) % 2 ^ 64 ≡ 0 }
+{
+    let x = refined(w, 1);
+    let x = refined(w, x);
+    let x = refined(w, x);
+    let x = refined(w, x);
+    let x = refined(w, x);
+    let x = refined(w, x);
+    x.wrapping_neg()
+}
+
+/// n % p, for n below 2 p
+fn reduce_once(p: Limbs, n: Wide) -> Limbs
+    requires { n < 2 * p × p < 2 ^ 384 }
+    ensures { result ≡ n % p }
+{
+    let (less, borrow) = n.low.minus(p);
+    less.bounded();
+    if borrow && !n.high { n.low } else { less }
+}
+
+/// 2^count times x, modulo p
+fn doubled(p: Limbs, x: Limbs, count: u32) -> Limbs
+    requires { 1 < p × x < p }
+    ensures { result ≡ x * 2 ^ count % p }
+    ensures below { result < p }
+{
+    p.bounded();
+    let mut y = x;
+    let mut i = 0;
+    while i < count {
+        y = reduce_once(p, y.plus(y));
+        i += 1;
+    }
+    y
+}
+
+impl Field {
+    /// The field with this modulus, which needn't be a prime
+    pub fn new(modulus: Limbs) -> Field
+        requires { specs.IsModulus modulus }
+        ensures { result ≡ modulus }
+    {
+        modulus.bounded();
+        let one = doubled(modulus, Limbs::new(1, 0, 0, 0, 0, 0), 384);
+        Field {
+            modulus,
+            factor: negated_inverse(modulus.w0),
+            one,
+            square: doubled(modulus, one, 384),
+        }
+    }
+}

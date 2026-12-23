@@ -1,0 +1,41 @@
+// Copyright 2026 The p384-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Points from coordinates, and the point with a given x. This file comes from p256-rattle, adapted to P-384.
+
+use crate::ROOT;
+use field::Limbs;
+use weierstrass::{Affine, Curve};
+
+ghost { from Rattle.weierstrass.specs use IsPair, affine, finite };
+
+/// The point with these coordinates
+pub(crate) fn affine_of(curve: &Curve, x: Limbs, y: Limbs) -> Affine
+    requires { curve.now ≡ specs.curve × x < specs.p × y < specs.p }
+    ensures { finite specs.curve result ≡ affine x y }
+    ensures pair { IsPair specs.curve result }
+{
+    let f = curve.field();
+    Affine::new(f.element(x), f.element(y))
+}
+
+/// The point with this x and with a y that is odd, or one that is even
+pub(crate) fn decompress(curve: &Curve, x: Limbs, is_odd: bool) -> Option<Affine>
+    requires { curve.now ≡ specs.curve × x < specs.p }
+    ensures some {
+        (q : _) → result ≡ Some q
+            → (specs.decompress x (specs.of_bool is_odd) ≡ Some (finite specs.curve q)) × IsPair specs.curve q
+    }
+    ensures none { result ≡ None → specs.decompress x (specs.of_bool is_odd) ≡ None }
+{
+    let f = curve.field();
+    f.bounded();
+    let x = f.element(x);
+    let c = curve.right_side(x);
+    let y = f.pow(c, ROOT);
+    if !f.is_same(f.square(y), c) {
+        return None;
+    }
+    let y = if (f.number(y).bits(0, 1) == 1) == is_odd { y } else { f.neg(y) };
+    Some(Affine::new(x, y))
+}

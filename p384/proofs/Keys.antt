@@ -1,0 +1,52 @@
+-- Copyright 2026 The p384-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Public keys as bytes
+from RattleGenerated.Prelude use ThisTarget
+mod Keys ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌≤◌
+use Rattle.p384.crate.needs as needs
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.p384.crate.proofs.Points use coordinate-below
+from Rattle.p384.specs use compressed, uncompressed
+from native.List use drop, drop_of_length-le, length, length-set, replicate, set, take, take-append_of_le, take_of_length-le
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub ecdsa-decode-invariant_of-result-in-Some {𝓁} :
+    needs.ecdsa-decode-invariant_of-result-in-Some-goal {𝓁}
+ecdsa-decode-invariant_of-result-in-Some known = record {
+  x_below = coordinate-below _ _ _ _ known.curve-curve-then-bytes-eq3.ensures.value known.field-f.ensures.value
+    known.bounded.ensures.value.0 known.number.ensures.value;
+  y_below = coordinate-below _ _ _ _ known.curve-curve-then-bytes-eq3.ensures.value known.field-f.ensures.value
+    known.bounded.ensures.value.0 known.number-in-Some.ensures.value;
+}
+
+pub ecdsa-impl-VerifyingKey-to_sec1_bytes-returns {𝓁} : needs.ecdsa-impl-VerifyingKey-to_sec1_bytes-returns-goal {𝓁}
+unfolding replicate
+ecdsa-impl-VerifyingKey-to_sec1_bytes-returns known =
+    let x = known.fields_of-self.x in
+    let y = known.fields_of-self.y in
+    let parity : known.bits.result ≡ y % 2 = known.bits.ensures.value ∙ omega only in
+    known.write.ensures.value ∙ ap (λ it. ((2 + it) ∷ big_endian 48 x) ++ []) parity
+    ∙ append-nil ((2 + y % 2) ∷ big_endian 48 x)
+    ∙ ap compressed (sym known.fields_of-self.is)
+
+-- What is written at the end of a list goes behind what is there.
+pub at_end : (whole front tail back : List ℕ) (k : ℕ) → whole ≡ front ++ tail → length front ≡ k
+    → length whole ≤ k + 48 → take k whole ++ back ++ drop (k + 48) whole ≡ front ++ back
+at_end whole front tail back k is size fits =
+    ap₂ (λ s t. s ++ back ++ t)
+      (ap (take k) is ∙ take-append_of_le k front tail (omega only size) ∙ take_of_length-le front (omega only size))
+      (drop_of_length-le whole fits)
+    ∙ append-nil (front ++ back)
+
+pub ecdsa-impl-VerifyingKey-to_uncompressed_bytes-returns {𝓁} :
+    needs.ecdsa-impl-VerifyingKey-to_uncompressed_bytes-returns-goal {𝓁}
+unfolding replicate
+ecdsa-impl-VerifyingKey-to_uncompressed_bytes-returns known =
+    known.write-2.ensures.value
+    ∙ at_end known.borrow-write.new (4 ∷ big_endian 48 known.fields_of-self.x) _ (big_endian 48 known.fields_of-self.y)
+        49 known.write.ensures.value refl (omega only known.ranges-returned-bytes.bytes-length)
+    ∙ ap uncompressed (sym known.fields_of-self.is)

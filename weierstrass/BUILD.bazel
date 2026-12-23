@@ -1,0 +1,19 @@
+# Copyright 2026 The p384-rattle Authors
+# SPDX-License-Identifier: GPL-3.0-only
+
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "weierstrass",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//field",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "weierstrass_test",
+    size = "small",
+    crate = ":weierstrass",
+)

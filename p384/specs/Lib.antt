@@ -1,0 +1,176 @@
+-- Copyright 2026 The p384-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which signatures on the curve P-384 are valid, as FIPS 186-5 (Digital Signature Standard) and SEC 1 (Elliptic Curve
+-- Cryptography, version 2.0) say, and which bytes are a public key or a signature. This file is the definition that the
+-- code is proved against. The rules for adding points are in `weierstrass/specs/Lib.antt`, and SHA-384 is in
+-- `sha512/specs/Fips.antt`.
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.field.specs use minus, over, times
+from Rattle.sha512.specs use sha384
+from Rattle.weierstrass.specs use Curve, Point, add, affine, infinity, is_on, multiple, right_side
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- The curve: FIPS 186-5 and SP 800-186, section 3.2.1.4, where it is P-384, and SEC 2, where it is secp384r1
+
+abbrev pub p : ℕ
+p = 2 ^ 384 - 2 ^ 128 - 2 ^ 96 + 2 ^ 32 - 1
+
+-- How many points there are, infinity among them
+abbrev pub n : ℕ
+n = 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973
+
+-- y^2 = x^3 - 3 x + b
+abbrev pub curve : Curve
+curve = record {
+  p = p;
+  a = p - 3;
+  b = 0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef;
+}
+
+-- Every point is a multiple of this one.
+abbrev pub G : Point
+G = affine 0xaa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7
+      0x3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f
+
+-- ---- FIPS 186-5, section 6.4.2, and SEC 1, section 4.1.4
+
+-- Step 5, for a hash e and a public key Q: R = (e / s) G + (r / s) Q
+abbrev pub signed_point : (e r s : ℕ) → Point → Point
+signed_point e r s Q = add curve (multiple curve 384 (over n e s) G) (multiple curve 384 (over n r s) Q)
+
+-- Steps 6 and 7: R isn't infinity, and its x is r modulo n.
+abbrev pub has_x : Point → ℕ → Bool
+has_x infinity _ = false
+has_x (affine x _) r = eqb (x % n) r
+
+-- A number that may be the r or the s of a signature: 1 to n - 1
+abbrev pub in_range : ℕ → Bool
+in_range k = ltb 0 k && ltb k n
+
+-- The section as a whole. Step 1 is `in_range`. The public key was tested when it was read: see `decode`.
+abbrev pub valid : (e r s : ℕ) → Point → Bool
+valid e r s Q = in_range r && in_range s && has_x (signed_point e r s Q) r
+
+-- Step 3: the number e is the first 384 bits of the hash, or all of it if it has fewer. FIPS 186-5 asks for a hash of
+-- at least 384 bits here, as SP 800-57 does; the Rust crate takes shorter ones too, and so does this.
+abbrev pub hash_number : List ℕ → ℕ
+hash_number hash = of_big_endian (take 48 hash)
+
+-- Steps 2 and 3 with SHA-384, which is how a message is signed on P-384
+abbrev pub valid_message : (message : List ℕ) (r s : ℕ) → Point → Bool
+valid_message message r s Q = valid (hash_number (sha384 message)) r s Q
+
+-- ---- Points as bytes: SEC 1, sections 2.3.3 and 2.3.4
+
+abbrev pub of_bool : Bool → ℕ
+of_bool true = 1
+of_bool false = 0
+
+-- Section 2.3.3, with compression: 02 or 03 for an even or an odd y, and x in 48 bytes. Infinity is one byte.
+abbrev pub compressed : Point → List ℕ
+compressed infinity = [ 0 ]
+compressed (affine x y) = (2 + y % 2) ∷ big_endian 48 x
+
+-- Section 2.3.3, without: 04, x and y
+abbrev pub uncompressed : Point → List ℕ
+uncompressed infinity = [ 0 ]
+uncompressed (affine x y) = 4 ∷ (big_endian 48 x ++ big_endian 48 y)
+
+-- Section 2.3.4, steps 2.2 to 2.4.1: the point of the curve with this x, and with the y whose last bit is
+-- `parity`. Since p % 4 is 3, a number c that has a square root modulo p has c ^ ((p + 1) / 4) as one.
+unfoldable pub decompress : (x parity : ℕ) → Option Point
+decompress x parity =
+  let c = right_side curve x in
+  let y = c ^ ((p + 1) / 4) % p in
+  cond (eqb (times p y y) c) (some (affine x (cond (eqb (y % 2) parity) y (minus p 0 y)))) none
+
+-- The first byte, or 0 if there is none
+abbrev pub tag : List ℕ → ℕ
+tag [] = 0
+tag (byte ∷ _) = byte
+
+-- Section 2.3.4, for a public key: 97 bytes that start with 04 are x and y, which have to be below p and on the
+-- curve. 49 bytes that start with 02 or 03 are x, which has to be below p and that of a point. Everything else is
+-- refused: other lengths, other first bytes, and the one byte 00 that stands for infinity.
+abbrev pub decode : List ℕ → Option Point
+decode bytes =
+  let x = of_big_endian (take 48 (drop 1 bytes)) in
+  let y = of_big_endian (take 48 (drop 49 bytes)) in
+  cond (eqb (length bytes) 97 && eqb (tag bytes) 4)
+    (cond (is_on curve x y) (some (affine x y)) none)
+    (cond (eqb (length bytes) 49 && (eqb (tag bytes) 2 || eqb (tag bytes) 3))
+      (cond (ltb x p) (decompress x (tag bytes - 2)) none)
+      none)
+
+-- That a public key Q times n is infinity (SEC 1, section 3.2.2.1, step 4) isn't tested. The standard asks for it only
+-- where the cofactor isn't 1. The cofactor of P-384 is 1, since n counts all points. That count isn't proved here.
+
+-- ---- Signatures as bytes: r and s, of 48 bytes each. The Rust crate has this form, and SEC 1 has none like it.
+
+abbrev pub signature : List ℕ → Option (ℕ × ℕ)
+signature bytes =
+  let r = of_big_endian (take 48 bytes) in
+  let s = of_big_endian (take 48 (drop 48 bytes)) in
+  cond (in_range r && in_range s) (some (r, s)) none
+
+abbrev pub signature_slice : List ℕ → Option (ℕ × ℕ)
+signature_slice bytes = cond (eqb (length bytes) 96) (signature bytes) none
+
+abbrev pub signature_bytes : (r s : ℕ) → List ℕ
+signature_bytes r s = big_endian 48 r ++ big_endian 48 s
+
+-- With (r, s), (r, n - s) is a signature too. This makes s at most n / 2.
+abbrev pub normalized : ℕ → ℕ
+normalized s = cond (ltb (n / 2) s) (n - s) s
+
+-- ---- Signatures in DER: SEC 1, appendix C.8, and X.690, sections 8.1, 8.3 and 10.1
+--
+--   30 L 02 lr r 02 ls s
+--
+-- A SEQUENCE of two INTEGERs and nothing after it. DER writes a length below 128 in one byte, and r and s have at most
+-- 49 bytes, so every length here has one byte; a longer form of one is refused, as DER refuses it.
+
+-- The byte at a place, or 0 past the end
+abbrev pub byte_at : ℕ → List ℕ → ℕ
+byte_at k bytes = tag (drop k bytes)
+
+-- The digits of a nonnegative INTEGER in DER: not empty, with the highest bit clear, and with no 00 in front that
+-- isn't needed. That 00 is dropped.
+abbrev pub magnitude : List ℕ → Option (List ℕ)
+magnitude [] = none
+magnitude (c ∷ rest) =
+  cond (leb 128 c) none
+    (cond (eqb c 0 && not (eqb (length rest) 0))
+      (cond (ltb (tag rest) 128) none (some rest))
+      (some (c ∷ rest)))
+
+-- The number, if it has at most 48 bytes, as the Rust crate asks
+abbrev pub sized : Option (List ℕ) → Option ℕ
+sized none = none
+sized (some digits) = cond (leb (length digits) 48) (some (of_big_endian digits)) none
+
+abbrev pub both : Option ℕ → Option ℕ → Option (ℕ × ℕ)
+both (some r) (some s) = cond (in_range r && in_range s) (some (r, s)) none
+both _ _ = none
+
+-- The signature that these bytes are in DER, if they are one. The Rust crate finds the faults in another order, but
+-- it tells none of them apart.
+abbrev pub der_signature : List ℕ → Option (ℕ × ℕ)
+der_signature bytes =
+  let lr = byte_at 3 bytes in
+  let ls = byte_at (5 + lr) bytes in
+  cond (eqb (tag bytes) 48 && eqb (byte_at 1 bytes) (length bytes - 2) && ltb (byte_at 1 bytes) 128
+      && eqb (byte_at 2 bytes) 2 && ltb lr 128 && eqb (byte_at (4 + lr) bytes) 2 && ltb ls 128
+      && eqb (6 + lr + ls) (length bytes))
+    (both (sized (magnitude (take lr (drop 4 bytes)))) (sized (magnitude (take ls (drop (6 + lr) bytes)))))
+    none

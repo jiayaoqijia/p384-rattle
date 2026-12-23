@@ -1,0 +1,15 @@
+-- Copyright 2026 The p384-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- That the fields of the tests have prime numbers
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+use Rattle.weierstrass.crate.needs as needs
+from Rattle.field.specs use IsPrime
+from Rattle.field.specs.Lemmas.Primes use prime-p384-p
+from std.Path use refl, subst, sym, ◌∙◌
+
+pub tests-of_p384-agrees-good-requires {𝓁} : needs.tests-of_p384-agrees-good-requires-goal {𝓁}
+tests-of_p384-agrees-good-requires known =
+    (subst IsPrime (sym known.new.ensures.value) prime-p384-p, omega only known.new.ensures.value)

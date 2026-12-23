@@ -1,0 +1,15 @@
+{
+  "name": "p384-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use p384-rattle, proved verification of ECDSA signatures on P-384 for Rattle: keys and signatures from bytes, and an exact answer by FIPS 186-5's rules, also for DER.",
+  "plugins": [
+    {
+      "name": "p384-rattle",
+      "source": "./",
+      "description": "Use p384-rattle, proved verification of ECDSA signatures on P-384 for Rattle: keys and signatures from bytes, and an exact answer by FIPS 186-5's rules, also for DER."
+    }
+  ]
+}

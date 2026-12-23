@@ -1,0 +1,169 @@
+-- Copyright 2026 The p384-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The constants of a field
+from RattleGenerated.Prelude use ThisTarget
+mod Setup ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.field.crate.needs as needs
+from Rattle.field.specs use IsModulus
+from Rattle.field.specs.Lemmas.Montgomery use same-mul
+from Rattle.field.crate.proofs.Arithmetic use reduce
+from native.Bits use two-pow-pos
+from native.Bool use eqb, eqb-eq-false_iff
+from native.Nat use
+    add-mod, add-mul-mod_self_left, add-mul-mod_self_right, mod-lt, dvd-mul_right, mod-add-div, mod-add-mod, mod-eq-sub-mod,
+    mod-eq_of_lt, mod-mod_of_dvd, mod-mul-mod, mod-one, mul-mod, mul-mod-mod, pow-add, pow-suc, pow-zero
+from std.Bool use cond, false, not, ◌&&◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Newton's iteration
+
+-- With y = 1 + e, where 2^k divides e, the product of y and 2 - y is 1 - e * e.
+corrected : (k u y s n : ℕ)
+    → 2 ^ 64 ≡ 2 ^ k * 2 ^ k * n
+    → y ≡ 1 + 2 ^ k * u
+    → s + y ≡ 2 + 2 ^ 64
+    → y * s % (2 ^ k * 2 ^ k) ≡ 1 % (2 ^ k * 2 ^ k)
+corrected k u y s n width is sum =
+    let e = 2 ^ k * u in
+    let m = 2 ^ k * 2 ^ k in
+    let rest : s + e ≡ 1 + 2 ^ 64 = omega only (is, sum) in
+    let whole : y * s + m * (u * u) ≡ 1 + m * (n * (1 + e)) =
+      omega only (rest, ap (λ it. it * s) is, ap (λ it. e * it) rest, ap (λ it. it * (1 + e)) width) in
+    sym (add-mul-mod_self_left (y * s) m (u * u)) ∙ ap (λ it. it % m) whole ∙ add-mul-mod_self_left 1 m (n * (1 + e))
+
+newton : (k w x y z r : ℕ)
+    → k ≤ 32
+    → y ≡ w * x % 2 ^ 64
+    → y < 2 ^ 64
+    → z ≡ (2 + 2 ^ 64 - y) % 2 ^ 64
+    → r ≡ x * z % 2 ^ 64
+    → w * x % 2 ^ k ≡ 1 % 2 ^ k
+    → w * r % (2 ^ k * 2 ^ k) ≡ 1 % (2 ^ k * 2 ^ k)
+newton zero w x y z r _ _ _ _ _ _ = ap (λ it. w * r % it) one ∙ mod-one (w * r) ∙ sym (mod-one 1)
+    ∙ ap (λ it. 1 % it) (sym one)
+  where
+    one : 2 ^ 0 * 2 ^ 0 ≡ 1
+    one = refl
+newton (suc j) w x y z r few of_y small of_z of_r right =
+    let k = suc j in
+    let m = 2 ^ k * 2 ^ k in
+    let n = 2 ^ (64 - k - k) in
+    let s = 2 + 2 ^ 64 - y in
+    let width : 2 ^ 64 ≡ m * n =
+      ap (λ it. 2 ^ it) {x = 64} {y = k + k + (64 - k - k)} (omega only few) ∙ pow-add 2 (k + k) (64 - k - k)
+      ∙ ap (λ it. it * n) (pow-add 2 k k) in
+    let short : (a : ℕ) → a % 2 ^ 64 % m ≡ a % m = λ a.
+      ap (λ it. a % it % m) width ∙ mod-mod_of_dvd m a (dvd-mul_right m n) in
+    let shorter : y % 2 ^ k ≡ 1 =
+      ap (λ it. it % 2 ^ k) of_y ∙ ap (λ it. w * x % it % 2 ^ k) (width ∙ omega only)
+      ∙ mod-mod_of_dvd (2 ^ k) (w * x) (dvd-mul_right (2 ^ k) (2 ^ k * n)) ∙ right
+      ∙ mod-eq_of_lt (omega only (pow-suc 2 j, two-pow-pos j)) in
+    let split : y ≡ 1 + 2 ^ k * (y / 2 ^ k) = sym (mod-add-div y (2 ^ k))
+        ∙ ap (λ it. it + 2 ^ k * (y / 2 ^ k)) shorter in
+    let of_s : r % m ≡ x * s % m =
+      ap (λ it. it % m) of_r ∙ short (x * z)
+      ∙ same-mul m x x z s refl (ap (λ it. it % m) of_z ∙ short s) in
+    same-mul m w w r (x * s) refl of_s
+    ∙ ap (λ it. it % m) {y = w * x * s} (omega only)
+    ∙ same-mul m (w * x) y s s (sym (ap (λ it. it % m) of_y ∙ short (w * x))) refl
+    ∙ corrected k (y / 2 ^ k) y s n width split (omega only small)
+
+pub setup-refined-returns {𝓁} : needs.setup-refined-returns-goal {𝓁}
+setup-refined-returns known k few right =
+    newton k known.args.w known.args.x known.wrapping_mul.result known.wrapping_sub.result known.wrapping_mul-2.result
+      few
+      known.wrapping_mul.ensures.value known.wrapping_mul.range known.wrapping_sub.ensures.value
+      known.wrapping_mul-2.ensures.value right
+
+pub setup-negated_inverse-returns {𝓁} : needs.setup-negated_inverse-returns-goal {𝓁}
+setup-negated_inverse-returns known =
+    let w = known.args.w in
+    let x = known.refined-x-6.result in
+    let start : w * 1 % 2 ^ 1 ≡ 1 % 2 ^ 1 = omega only known.requires in
+    let done : w * x % 2 ^ 64 ≡ 1 =
+      known.refined-x-6.ensures.value 32 omega (known.refined-x-5.ensures.value 16 omega
+        (known.refined-x-4.ensures.value 8 omega (known.refined-x-3.ensures.value 4 omega
+          (known.refined-x-2.ensures.value 2 omega (known.refined-x.ensures.value 1 omega start))))) in
+    negated w x known.wrapping_neg.result known.refined-x-6.range done known.wrapping_neg.ensures.value
+  where
+    negated : (w x r : ℕ)
+        → x < 2 ^ 64
+        → w * x % 2 ^ 64 ≡ 1
+        → r ≡ (2 ^ 64 - x) % 2 ^ 64
+        → (w * r + 1) % 2 ^ 64 ≡ 0
+    negated w x r small done is =
+        ap (λ it. (w * it + 1) % 2 ^ 64) is
+        ∙ sym (mod-add-mod (w * ((2 ^ 64 - x) % 2 ^ 64)) (2 ^ 64) 1)
+        ∙ ap (λ it. (it + 1) % 2 ^ 64) (mul-mod-mod w (2 ^ 64 - x) (2 ^ 64))
+        ∙ mod-add-mod (w * (2 ^ 64 - x)) (2 ^ 64) 1
+        ∙ sym (add-mul-mod_self_right (w * (2 ^ 64 - x) + 1) (w * x / 2 ^ 64) (2 ^ 64))
+        ∙ ap (λ it. it % 2 ^ 64) {y = 0 + w * 2 ^ 64} (opposite (2 ^ 64 - x) (omega only small))
+        ∙ add-mul-mod_self_right 0 w (2 ^ 64)
+      where
+        opposite : (y : ℕ) → y + x ≡ 2 ^ 64 → w * y + 1 + w * x / 2 ^ 64 * 2 ^ 64 ≡ 0 + w * 2 ^ 64
+        opposite y sum = omega only (done, ap (λ it. w * it) sum)
+
+-- ---- The whole
+
+pub setup-reduce_once-returns {𝓁} : needs.setup-reduce_once-returns-goal {𝓁}
+setup-reduce_once-returns known =
+    let p = known.args.p in
+    let n = known.fields_of-n in
+    let same : known.after-if-borrow.value ≡ cond
+        (known.minus-less.result.1 && not n.high) n.low known.minus-less.result.0 =
+      elim known.after-if-borrow.branch [
+        | inl way ↦ way.value-is ∙ rw (way.if-borrow.is, way.if-not-high.is)
+        | inr way ↦ way.value-is ∙ elim way.not-then-borrow.branch [
+            | inl way ↦ rw way.if-borrow.is
+            | inr way ↦ rw (way.if-borrow.is, way.if-not-high.is)
+          ]
+      ] in
+    let small : n.low + cond n.high (2 ^ 384) 0 < 2 * p = rw (sym n.is) known.requires.0 in
+    same ∙ rw n.is
+      (reduce p n.low known.minus-less.result.0 n.high known.minus-less.result.1 small
+      known.requires.1 known.bounded.ensures.value known.minus-less.ensures.value)
+
+-- ---- The whole
+
+pub setup-impl-Field-new-invariant_of-result {𝓁} : needs.setup-impl-Field-new-invariant_of-result-goal {𝓁}
+setup-impl-Field-new-invariant_of-result known =
+    let p = known.args.modulus in
+    let w = known.fields_of-modulus in
+    let odd = known.requires in
+    let one : known.doubled-one.result ≡ 2 ^ 384 % p =
+      known.doubled-one.ensures.value ∙ ap (λ it. it % p) (omega only (known.new.ensures.value)) in
+    let square : known.doubled.result ≡ 2 ^ 384 * 2 ^ 384 % p =
+      known.doubled.ensures.value ∙ ap (λ it. it * 2 ^ 384 % p) one ∙ mod-mul-mod (2 ^ 384) (2 ^ 384) p in
+    let rest = w.w1 + 2 ^ 64 * w.w2 + 2 ^ 128 * w.w3 + 2 ^ 192 * w.w4 + 2 ^ 256 * w.w5 in
+    let lowest : p ≡ w.w0 + 2 ^ 64 * rest = omega only w.is in
+    record {
+      is_modulus = odd;
+      are_constants = (
+        ap (λ it. it % 2 ^ 64) {y = w.w0 * known.negated_inverse.result + 1 + rest * known.negated_inverse.result * 2 ^ 64}
+          (omega only (ap (λ it. it * known.negated_inverse.result) lowest))
+        ∙ add-mul-mod_self_right (w.w0 * known.negated_inverse.result + 1) (rest * known.negated_inverse.result) (2 ^ 64)
+        ∙ known.negated_inverse.ensures.value,
+        one, square);
+    }
+
+pub setup-doubled-loop-i-preserved {𝓁} : needs.setup-doubled-loop-i-preserved-goal {𝓁}
+setup-doubled-loop-i-preserved known =
+    let p = known.args.p in
+    let x = known.args.x in
+    let i = known.loop-i.i in
+    let y = known.loop-i.y in
+    let (most, below, is) = known.loop-i.invariant in
+    let next : known.reduce_once-y.result ≡ x * 2 ^ (i + 1) % p =
+      known.reduce_once-y.ensures.value ∙ ap (λ it. it % p) known.plus.ensures.value
+      ∙ ap (λ it. (it + it) % p) is ∙ sym (mod-add-mod2 (x * 2 ^ i) p)
+      ∙ ap (λ it. it % p) (sym (pow-suc-twice x i)) in
+    (omega only (known.i.is, known.loop-i-test.is), rw next (mod-lt _ (omega only known.requires)), rw known.i.is next)
+  where
+    pow-suc-twice : (x i : ℕ) → x * 2 ^ (i + 1) ≡ x * 2 ^ i + x * 2 ^ i
+    pow-suc-twice x i = rw (pow-add 2 i 1) (omega only)
+    mod-add-mod2 : (a p : ℕ) → (a + a) % p ≡ (a % p + a % p) % p
+    mod-add-mod2 a p = add-mod a a p

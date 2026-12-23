@@ -1,0 +1,67 @@
+-- Copyright 2026 The p384-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What is read as a public key is a point of the curve.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.field.specs use minus, times
+from Rattle.field.specs.Lemmas.Division use minus-below
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from Rattle.p384.specs use curve, decode, decompress, p, tag
+from Rattle.p384.specs.Lemmas.Roots use no-root, root, root-below, with-root
+from Rattle.weierstrass.specs use IsOn, Point, affine, is_on, right_side
+from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Decide use ℕ_discrete
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- p - y has the same square as y.
+negated : (p y : ℕ) → 1 < p → times p (minus p 0 y) (minus p 0 y) ≡ times p y y
+negated p y large = ring large (reify var) refl
+
+either : (x : ℕ) (b : Bool) → x < p → times p (root x) (root x) ≡ right_side curve x
+    → IsOn curve (affine x (cond b (root x) (minus p 0 (root x))))
+either x true small is = (small, root-below x, is)
+either x false small is = (small, minus-below p 0 (root x) (omega only), negated p (root x) (omega only) ∙ is)
+
+pub decompressed : (x parity : ℕ) (Q : Point) → x < p → decompress x parity ≡ some Q → IsOn curve Q
+decompressed x parity Q small is = go (ℕ_discrete (times p (root x) (root x)) (right_side curve x))
+  where
+    go : Dec (times p (root x) (root x) ≡ right_side curve x) → IsOn curve Q
+    go (yes same) =
+        subst (IsOn curve) (some-injective _ _ (sym (with-root x parity same) ∙ is))
+          (either x (eqb (root x % 2) parity) small same)
+    go (no other) = absurd (none-ne-some Q (sym (no-root x parity other) ∙ is))
+
+tested : (a b c : Bool) → a && b && c ≡ true → (a ≡ true) × (b ≡ true) × (c ≡ true)
+tested true true true _ = (refl, refl, refl)
+tested true true false is = grind only (is)
+tested true false _ is = grind only (is)
+tested false _ _ is = grind only (is)
+
+on : (x y : ℕ) → is_on curve x y ≡ true → IsOn curve (affine x y)
+on x y is =
+    let parts = tested _ _ _ is in
+    ((ltb-eq-true_iff x p).0 parts.0, (ltb-eq-true_iff y p).0 parts.1, (eqb-eq-true_iff _ _).0 parts.2)
+
+choose : (whole short on_it below : Bool) (P Q : Point) (other : Option Point)
+    → (on_it ≡ true → IsOn curve P) → (below ≡ true → other ≡ some Q → IsOn curve Q)
+    → cond whole (cond on_it (some P) none) (cond short (cond below other none) none) ≡ some Q → IsOn curve Q
+choose true _ true _ P Q _ first _ is = subst (IsOn curve) (some-injective _ _ is) (first refl)
+choose true _ false _ _ Q _ _ _ is = absurd (none-ne-some Q is)
+choose false true _ true _ Q _ _ second is = second refl is
+choose false true _ false _ Q _ _ _ is = absurd (none-ne-some Q is)
+choose false false _ _ _ Q _ _ _ is = absurd (none-ne-some Q is)
+
+pub decoded-on-curve : (bytes : List ℕ) (Q : Point) → decode bytes ≡ some Q → IsOn curve Q
+decoded-on-curve bytes Q is =
+    let x = of_big_endian (take 48 (drop 1 bytes)) in
+    let y = of_big_endian (take 48 (drop 49 bytes)) in
+    choose (eqb (length bytes) 97 && eqb (tag bytes) 4)
+      (eqb (length bytes) 49 && (eqb (tag bytes) 2 || eqb (tag bytes) 3)) (is_on curve x y) (ltb x p) (affine x y) Q
+      (decompress x (tag bytes - 2)) (on x y)
+      (λ below it. decompressed x (tag bytes - 2) Q ((ltb-eq-true_iff x p).0 below) it) is

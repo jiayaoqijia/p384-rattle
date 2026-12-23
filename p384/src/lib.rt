@@ -1,0 +1,99 @@
+// Copyright 2026 The p384-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Verifying ECDSA signatures on the curve P-384, which is also called secp384r1, after the Rust crate `p384`
+//!
+//! `specs/Lib.antt` says which signatures are valid, after the standards FIPS 186-5 and SEC 1, and which bytes are a
+//! key or a signature. Nothing here panics, and everything ends. It doesn't run in constant time, and there is nothing
+//! here for secret keys.
+//!
+//! `ecdsa.rt` has the types and the functions of the Rust crate.
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[cfg(test)]
+mod tests;
+
+mod bytes;
+pub mod ecdsa;
+mod points;
+
+use field::{Field, Limbs};
+use weierstrass::{Affine, Curve, Jacobian};
+
+ghost { from Rattle.weierstrass.specs use IsPair, IsTriple, finite, point };
+
+/// The field of the coordinates
+const P: Limbs = Limbs::new(
+    0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe,
+    0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff,
+);
+/// P - 3
+const A: Limbs = Limbs::new(
+    0x00000000fffffffc, 0xffffffff00000000, 0xfffffffffffffffe,
+    0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff,
+);
+const B: Limbs = Limbs::new(
+    0x2a85c8edd3ec2aef, 0xc656398d8a2ed19d, 0x0314088f5013875a,
+    0x181d9c6efe814112, 0x988e056be3f82d19, 0xb3312fa7e23ee7e4,
+);
+/// The number of points
+const N: Limbs = Limbs::new(
+    0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf,
+    0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff,
+);
+/// N / 2, rounded down. An s above it is high.
+const N_HALF: Limbs = Limbs::new(
+    0x76760cb5666294b9, 0xac0d06d9245853bd, 0xe3b1a6c0fa1b96ef,
+    0xffffffffffffffff, 0xffffffffffffffff, 0x7fffffffffffffff,
+);
+/// (P + 1) / 4
+const ROOT: Limbs = Limbs::new(
+    0x0000000040000000, 0xbfffffffc0000000, 0xffffffffffffffff,
+    0xffffffffffffffff, 0xffffffffffffffff, 0x3fffffffffffffff,
+);
+const G_X: Limbs = Limbs::new(
+    0x3a545e3872760ab7, 0x5502f25dbf55296c, 0x59f741e082542a38,
+    0x6e1d3b628ba79b98, 0x8eb1c71ef320ad74, 0xaa87ca22be8b0537,
+);
+const G_Y: Limbs = Limbs::new(
+    0x7a431d7c90ea0e5f, 0x0a60b1ce1d7e819d, 0xe9da3113b5f0b8c0,
+    0xf8f41dbd289a147c, 0x5d9e98bf9292dc29, 0x3617de4a96262c6f,
+);
+
+fn curve() -> Curve
+    ensures { result ≡ specs.curve }
+{
+    let f = Field::new(P);
+    Curve::new(f, f.element(A), f.element(B))
+}
+
+/// (e / s) G + (r / s) Q, for the hash e and Q = q
+fn signed_point(curve: &Curve, hash: Limbs, r: Limbs, s: Limbs, q: Affine) -> Jacobian
+    requires { curve.now ≡ specs.curve × r < specs.n × s < specs.n × IsPair specs.curve q }
+    ensures { point specs.curve result ≡ specs.signed_point hash r s (finite specs.curve q) }
+    ensures inside { IsTriple specs.curve result }
+{
+    let f = curve.field();
+    let n = Field::new(N);
+    let inverse = n.invert(n.element(s));
+    let of_g = n.number(n.mul(n.element(hash), inverse));
+    let of_q = n.number(n.mul(n.element(r), inverse));
+    let g = Affine::new(f.element(G_X), f.element(G_Y));
+    curve.combine(of_g, g, of_q, q)
+}
+
+/// Whether the x of this point is r modulo N
+fn has_x(curve: &Curve, t: Jacobian, r: Limbs) -> bool
+    requires { curve.now ≡ specs.curve × IsTriple curve.now t }
+    ensures { result ≡ specs.has_x (point curve.now t) r }
+{
+    match curve.to_affine(t) {
+        Some(found) => {
+            let n = Field::new(N);
+            n.number(n.element(curve.field().number(found.x()))).is(r)
+        }
+        None => false,
+    }
+}

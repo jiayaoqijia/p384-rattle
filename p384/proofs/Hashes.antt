@@ -1,0 +1,134 @@
+-- Copyright 2026 The p384-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Numbers of up to 48 bytes, which are read with zeros in front of them
+from RattleGenerated.Prelude use ThisTarget
+mod Hashes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.p384.crate.needs as needs
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Prim.Native.Nat use min
+from Rattle.p384.specs use magnitude, sized, tag
+from native.Bool use eqb, leb, ltb
+from std.Bool use cond, false, not, true, ◌&&◌
+from native.List use
+    drop, drop-take, drop_of_length-le, get_elem?, length, length-replicate, replicate, take, take-replicate,
+    take_of_length-le
+from std.Option use none-ne-some, some, some-injective
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr
+
+-- Zeros in front change nothing.
+pub zeros-front : (k : ℕ) (xs : List ℕ) → of_big_endian (replicate k 0 ++ xs) ≡ of_big_endian xs
+unfolding replicate
+zeros-front zero xs = refl
+zeros-front (suc k) xs = omega only (zeros-front k xs)
+
+pub bytes-read_short-returns {𝓁} : needs.bytes-read_short-returns-goal {𝓁}
+bytes-read_short-returns known =
+    let count = known.args.count in
+    let at = known.args.at in
+    let bytes = known.args.bytes.now in
+    let whole = known.borrow-index.new in
+    let (_, lent) = known.index.ensures.value in
+    let part : known.index.result.new ≡ take count (drop at bytes) =
+      known.copy_from_slice.ensures.value ∙ known.index-2.ensures.value ∙ drop-take at (at + count) bytes
+      ∙ ap (λ it. take it (drop at bytes)) (omega only) in
+    let front : take (48 - count) (replicate 48 0) ≡ replicate (48 - count) 0 =
+      take-replicate (48 - count) 48 0 ∙ ap (λ it. replicate it 0) (omega only) in
+    known.read.ensures.value
+    ∙ ap of_big_endian (take_of_length-le whole {i = 48} (omega only known.ranges-returned-whole.whole-length) ∙ lent)
+    ∙ ap₂ (λ a b. of_big_endian (a ++ b)) front part
+    ∙ zeros-front (48 - count) (take count (drop at bytes))
+
+pub ecdsa-hash_number-returns {𝓁} : needs.ecdsa-hash_number-returns-goal {𝓁}
+ecdsa-hash_number-returns known =
+    let bytes = known.args.prehash.now in
+    let all : take known.if-len-lt48.count bytes ≡ take 48 bytes =
+      elim known.if-len-lt48.branch [
+        | inl way ↦ ap (λ it. take it bytes) (way.count-is ∙ way.len-count.ensures.value)
+            ∙ take_of_length-le bytes {i = length bytes} (omega only)
+            ∙ sym (take_of_length-le bytes {i = 48} (omega only (way.if-len-lt48.is, known.len.ensures.value)))
+        | inr way ↦ ap (λ it. take it bytes) way.count-is
+      ] in
+    known.read_short.ensures.value ∙ ap of_big_endian all
+
+-- The byte at a place
+pub tag-at : (xs : List ℕ) (k v : ℕ) → get_elem? xs k ≡ some v → tag (drop k xs) ≡ v
+tag-at [] k v is = absurd (none-ne-some v is)
+tag-at (x ∷ r) zero v is = some-injective _ _ is
+tag-at (x ∷ r) (suc k) v is = tag-at r k v is
+
+pub ecdsa-byte_at-returns {𝓁} : needs.ecdsa-byte_at-returns-goal {𝓁}
+ecdsa-byte_at-returns known =
+    let bytes = known.args.bytes.now in
+    let at = known.args.at in
+    elim known.if-at-len.branch [
+      | inl way ↦ way.value-is ∙ sym (tag-at bytes at _ way.element-bytes.is)
+      | inr way ↦ way.value-is ∙ sym (ap tag (drop_of_length-le bytes (omega only (way.if-at-len.is, known.len.ensures.value))))
+    ]
+
+-- ---- The content of an INTEGER
+
+-- A 00 in front is dropped when the next byte has its highest bit set.
+pub strip : (content : List ℕ) (first second : ℕ)
+    → get_elem? content 0 ≡ some first
+    → first ≡ 0
+    → 1 < length content
+    → get_elem? content 1 ≡ some second
+    → 128 ≤ second
+    → length content ≤ 49
+    → sized (magnitude content) ≡ some (of_big_endian (take (length content - 1) (drop 1 content)))
+strip [] first second e0 z long e1 high few = absurd (none-ne-some first e0)
+strip (x ∷ []) first second e0 z long e1 high few = absurd (omega only long)
+strip (x ∷ y ∷ r) first second e0 z long e1 high few =
+    let x0 : x ≡ 0 = some-injective _ _ e0 ∙ z in
+    let ys : y ≡ second = some-injective _ _ e1 in
+    let all : take (length (x ∷ y ∷ r) - 1) (y ∷ r) ≡ y ∷ r =
+      take_of_length-le (y ∷ r) {i = length (x ∷ y ∷ r) - 1} (omega only) in
+    rw (x0, all) (grind_qf (ys, high, few))
+
+-- Otherwise the bytes are the number.
+pub keep : (content : List ℕ) (first : ℕ)
+    → get_elem? content 0 ≡ some first
+    → first < 128
+    → ¬ ((first ≡ 0) × (1 < length content))
+    → length content ≤ 48
+    → sized (magnitude content) ≡ some (of_big_endian content)
+keep [] first e0 low other few = absurd (none-ne-some first e0)
+keep (x ∷ r) first e0 low other few =
+    let xs : x ≡ first = some-injective _ _ e0 in
+    grind_qf (xs, low, other, few)
+
+pub ecdsa-integer-returns-then-count-gt1 {𝓁} : needs.ecdsa-integer-returns-then-count-gt1-goal {𝓁}
+ecdsa-integer-returns-then-count-gt1 known =
+    let c = known.args.content.now in
+    let size = known.len-count.ensures.value in
+    ap some (known.read_short.ensures.value ∙ ap (λ k. of_big_endian (take (k - 1) (drop 1 c))) size)
+    ∙ sym (strip c _ _ known.element-content.is known.if-first-eq0.is (omega only (size, known.if-count-gt1.is))
+      known.element-content-2.is known.if-content-lt128.is (omega only (size, known.if-count-gt48.is)))
+
+pub ecdsa-integer-returns {𝓁} : needs.ecdsa-integer-returns-goal {𝓁}
+ecdsa-integer-returns known =
+    let c = known.args.content.now in
+    let size = known.len-count.ensures.value in
+    let first = known.element-content.value in
+    let other : ¬ ((first ≡ 0) × (1 < length c)) =
+      elim known.not-then-first-eq0.branch [
+        | inl way ↦ λ both. way.if-first-eq0.is both.0
+        | inr way ↦ λ both. absurd (omega only (size, way.if-count-gt1.is, both.1))
+      ] in
+    ap some (known.read_short-2.ensures.value ∙ ap (λ k. of_big_endian (take k c)) size
+      ∙ ap of_big_endian (take_of_length-le c {i = length c} (omega only)))
+    ∙ sym (keep c first known.element-content.is known.if-first-ge128.is other (omega only (size, known.if-count-gt48-2.is)))
+
+pub ecdsa-der_integer-returns {𝓁} : needs.ecdsa-der_integer-returns-goal {𝓁}
+ecdsa-der_integer-returns known =
+    let bytes = known.args.bytes.now in
+    let at = known.args.at in
+    let count = known.args.count in
+    known.integer.ensures.value
+    ∙ ap (λ it. sized (magnitude it))
+      (known.index.ensures.value ∙ drop-take at (at + count) bytes ∙ ap (λ it. take it (drop at bytes)) (omega only))

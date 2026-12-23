@@ -1,0 +1,18 @@
+// Copyright 2026 The p384-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Numbers of up to 48 bytes, the highest first
+
+use field::Limbs;
+
+ghost { from Rattle.core.specs.Numbers.Bits use of_big_endian };
+
+/// The number that the `count` bytes from `at` on spell
+pub(crate) fn read_short(bytes: &[u8], at: usize, count: usize) -> Limbs
+    requires { (at + count ≤ length bytes.now) × (count ≤ 48) }
+    ensures { result ≡ of_big_endian (take count (drop at bytes.now)) }
+{
+    let mut whole = [0u8; 48];
+    whole[48 - count..].copy_from_slice(&bytes[at..at + count]);
+    Limbs::read(&whole, 0)
+}

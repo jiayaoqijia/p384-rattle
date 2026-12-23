@@ -1,0 +1,298 @@
+// Copyright 2026 The p384-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Public keys and signatures as bytes, and verifying, with the names of `p384::ecdsa`
+
+use crate::bytes::read_short;
+use crate::points::{affine_of, decompress};
+use crate::{N, N_HALF, P, curve, has_x, signed_point};
+use field::Limbs;
+use sha512::SHA384;
+use std::marker::Model;
+
+ghost { from Rattle.core.specs.Numbers.Bits use of_big_endian };
+ghost { from Rattle.weierstrass.specs use Point, affine };
+
+/// What went wrong isn't said, as in the Rust crate.
+#[derive(Clone, Copy)]
+pub struct Error;
+
+/// A public key: a point of the curve other than infinity. A contract sees the point.
+#[derive(Clone, Copy)]
+pub struct VerifyingKey {
+    x: Limbs,
+    y: Limbs,
+    ghost x_below: { x < specs.p },
+    ghost y_below: { y < specs.p },
+}
+
+impl Model for VerifyingKey {
+    ghost Value = { Point };
+    ghost VerifyingKey = { λ x y. affine x y };
+}
+
+/// A signature: two numbers r and s from 1 to N - 1. A contract sees the pair.
+#[derive(Clone, Copy)]
+pub struct Signature {
+    r: Limbs,
+    s: Limbs,
+    ghost r_some: { 0 < r },
+    ghost r_below: { r < specs.n },
+    ghost s_some: { 0 < s },
+    ghost s_below: { s < specs.n },
+}
+
+impl Model for Signature {
+    ghost Value = { ℕ × ℕ };
+    ghost Signature = { λ r s. (r, s) };
+}
+
+/// The number that a hash is: its first 48 bytes, the highest first, or all if it is shorter
+fn hash_number(prehash: &[u8]) -> Limbs
+    ensures { result ≡ specs.hash_number prehash.now }
+{
+    let count = if prehash.len() < 48 { prehash.len() } else { 48 };
+    read_short(prehash, 0, count)
+}
+
+/// The key that these bytes are, if they are one
+fn decode(bytes: &[u8]) -> Option<VerifyingKey>
+    ensures { result ≡ specs.decode bytes.now }
+{
+    if bytes.len() == 97 && bytes[0] == 4 {
+        let x = Limbs::read(bytes, 1);
+        let y = Limbs::read(bytes, 49);
+        if !x.is_below(P) || !y.is_below(P) {
+            return None;
+        }
+        let curve = curve();
+        if !curve.contains(affine_of(&curve, x, y)) {
+            return None;
+        }
+        return Some(VerifyingKey { x, y });
+    }
+    if bytes.len() == 49 && (bytes[0] == 2 || bytes[0] == 3) {
+        let x = Limbs::read(bytes, 1);
+        if !x.is_below(P) {
+            return None;
+        }
+        let curve = curve();
+        let f = curve.field();
+        f.bounded();
+        return match decompress(&curve, x, bytes[0] == 3) {
+            Some(q) => Some(VerifyingKey { x: f.number(q.x()), y: f.number(q.y()) }),
+            None => None,
+        };
+    }
+    None
+}
+
+impl VerifyingKey {
+    /// Reads a point as SEC 1 writes it: 49 bytes that start with 02 or 03, or 97 bytes that start with 04.
+    pub fn from_sec1_bytes(bytes: &[u8]) -> Result<VerifyingKey, Error>
+        ensures ok { (key : _) → result ≡ Ok key → specs.decode bytes.now ≡ Some key }
+        ensures err { (error : _) → result ≡ Err error → specs.decode bytes.now ≡ None }
+    {
+        match decode(bytes) {
+            Some(key) => Ok(key),
+            None => Err(Error),
+        }
+    }
+
+    /// The 49 bytes of SEC 1 with compression
+    pub fn to_sec1_bytes(&self) -> [u8; 49]
+        ensures { result ≡ specs.compressed self.now }
+    {
+        let mut bytes = [0; 49];
+        bytes[0] = 2 + self.y.bits(0, 1) as u8;
+        self.x.write(&mut bytes, 1);
+        bytes
+    }
+
+    /// The 97 bytes of SEC 1 without compression
+    pub fn to_uncompressed_bytes(&self) -> [u8; 97]
+        ensures { result ≡ specs.uncompressed self.now }
+    {
+        let mut bytes = [0; 97];
+        bytes[0] = 4;
+        self.x.write(&mut bytes, 1);
+        self.y.write(&mut bytes, 49);
+        bytes
+    }
+
+    /// Whether the signature is one of this key for a hash. Of a hash longer than 48 bytes only the first 48 count.
+    fn is_valid(&self, prehash: &[u8], signature: &Signature) -> bool
+        ensures {
+            result ≡ specs.valid (specs.hash_number prehash.now) signature.now.0 signature.now.1 self.now
+        }
+    {
+        let curve = curve();
+        let q = affine_of(&curve, self.x, self.y);
+        has_x(&curve, signed_point(&curve, hash_number(prehash), signature.r, signature.s, q), signature.r)
+    }
+
+    /// `Ok` if the signature is one of this key for a hash, and `Err` if not. Of a hash longer than 48 bytes only the
+    /// first 48 count, as FIPS 186-5 says. The s may be high, as in the Rust crate.
+    pub fn verify_prehash(&self, prehash: &[u8], signature: &Signature) -> Result<(), Error>
+        ensures ok {
+            (it : _) → result ≡ Ok it
+              → specs.valid (specs.hash_number prehash.now) signature.now.0 signature.now.1 self.now ≡ true
+        }
+        ensures err {
+            (error : _) → result ≡ Err error
+              → specs.valid (specs.hash_number prehash.now) signature.now.0 signature.now.1 self.now ≡ false
+        }
+    {
+        if self.is_valid(prehash, signature) { Ok(()) } else { Err(Error) }
+    }
+
+    /// The same for a message, which is hashed with SHA-384
+    pub fn verify(&self, msg: &[u8], signature: &Signature) -> Result<(), Error>
+        ensures ok {
+            (it : _) → result ≡ Ok it
+              → specs.valid_message msg.now signature.now.0 signature.now.1 self.now ≡ true
+        }
+        ensures err {
+            (error : _) → result ≡ Err error
+              → specs.valid_message msg.now signature.now.0 signature.now.1 self.now ≡ false
+        }
+    {
+        let hash = SHA384(msg);
+        self.verify_prehash(&hash, signature)
+    }
+}
+
+/// The signature (r, s), unless one of them is 0, or N or more
+fn checked(r: Limbs, s: Limbs) -> Option<Signature>
+    ensures { result ≡ cond (specs.in_range r && specs.in_range s) (Some (r, s)) None }
+{
+    if r.is_zero() || !r.is_below(N) || s.is_zero() || !s.is_below(N) {
+        return None;
+    }
+    Some(Signature { r, s })
+}
+
+/// The signature that 96 bytes are, if they are one
+fn read_signature(bytes: &[u8; 96]) -> Option<Signature>
+    ensures { result ≡ specs.signature bytes.now }
+{
+    checked(Limbs::read(bytes, 0), Limbs::read(bytes, 48))
+}
+
+/// The byte at a place, or 0 past the end
+fn byte_at(bytes: &[u8], at: usize) -> usize
+    ensures { result ≡ specs.byte_at at bytes.now }
+{
+    if at < bytes.len() { bytes[at] as usize } else { 0 }
+}
+
+/// The content of an INTEGER in DER, if it is a number of at most 48 bytes
+fn integer(content: &[u8]) -> Option<Limbs>
+    ensures { result ≡ specs.sized (specs.magnitude content.now) }
+{
+    let count = content.len();
+    if count == 0 {
+        return None;
+    }
+    let first = content[0];
+    if first >= 128 {
+        return None;
+    }
+    if first == 0 && count > 1 {
+        if content[1] < 128 {
+            return None;
+        }
+        if count - 1 > 48 {
+            return None;
+        }
+        return Some(read_short(content, 1, count - 1));
+    }
+    if count > 48 {
+        return None;
+    }
+    Some(read_short(content, 0, count))
+}
+
+/// The same for the `count` bytes from `at` on
+fn der_integer(bytes: &[u8], at: usize, count: usize) -> Option<Limbs>
+    requires { at + count ≤ length bytes.now }
+    ensures { result ≡ specs.sized (specs.magnitude (take count (drop at bytes.now))) }
+{
+    integer(&bytes[at..at + count])
+}
+
+/// The signature that these bytes are in DER, if they are one
+fn read_der(bytes: &[u8]) -> Option<Signature>
+    ensures { result ≡ specs.der_signature bytes.now }
+{
+    let len = bytes.len();
+    let rest = if len >= 2 { len - 2 } else { 0 };
+    let lr = byte_at(bytes, 3);
+    if lr >= 128 {
+        return None;
+    }
+    let ls = byte_at(bytes, 5 + lr);
+    if !(byte_at(bytes, 0) == 48 && byte_at(bytes, 1) == rest && byte_at(bytes, 1) < 128 && byte_at(bytes, 2) == 2
+        && byte_at(bytes, 4 + lr) == 2 && ls < 128 && 6 + lr + ls == len)
+    {
+        return None;
+    }
+    match der_integer(bytes, 4, lr) {
+        Some(r) => match der_integer(bytes, 6 + lr, ls) {
+            Some(s) => checked(r, s),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+impl Signature {
+    /// The signature of 96 bytes, r and then s, unless one of them is 0, or N or more
+    pub fn from_bytes(bytes: &[u8; 96]) -> Result<Signature, Error>
+        ensures ok { (it : _) → result ≡ Ok it → specs.signature bytes.now ≡ Some it }
+        ensures err { (error : _) → result ≡ Err error → specs.signature bytes.now ≡ None }
+    {
+        match read_signature(bytes) {
+            Some(it) => Ok(it),
+            None => Err(Error),
+        }
+    }
+
+    /// The same for a slice, which has to have 96 bytes
+    pub fn from_slice(bytes: &[u8]) -> Result<Signature, Error>
+        ensures ok { (it : _) → result ≡ Ok it → specs.signature_slice bytes.now ≡ Some it }
+        ensures err { (error : _) → result ≡ Err error → specs.signature_slice bytes.now ≡ None }
+    {
+        match bytes.as_array::<96>() {
+            Some(bytes) => Signature::from_bytes(bytes),
+            None => Err(Error),
+        }
+    }
+
+    /// The signature that these bytes are in DER: a SEQUENCE of the INTEGERs r and s, and nothing after it
+    pub fn from_der(bytes: &[u8]) -> Result<Signature, Error>
+        ensures ok { (it : _) → result ≡ Ok it → specs.der_signature bytes.now ≡ Some it }
+        ensures err { (error : _) → result ≡ Err error → specs.der_signature bytes.now ≡ None }
+    {
+        match read_der(bytes) {
+            Some(it) => Ok(it),
+            None => Err(Error),
+        }
+    }
+
+    pub fn to_bytes(&self) -> [u8; 96]
+        ensures { result ≡ specs.signature_bytes self.now.0 self.now.1 }
+    {
+        let mut bytes = [0; 96];
+        self.r.write(&mut bytes, 0);
+        self.s.write(&mut bytes, 48);
+        bytes
+    }
+
+    /// The same signature with a low s: N - s if s is above N / 2
+    pub fn normalize_s(&self) -> Signature
+        ensures { result ≡ (self.now.0, specs.normalized self.now.1) }
+    {
+        if N_HALF.is_below(self.s) { Signature { r: self.r, s: N.difference(self.s) } } else { *self }
+    }
+}

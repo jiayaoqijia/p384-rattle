@@ -1,0 +1,121 @@
+// Copyright 2026 The p384-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Known results, which Python's integers gave
+
+use super::*;
+
+ghost { from Rattle.field.specs use IsPrime };
+
+/// The curve, a point Q on it, two numbers k and m, and k G, (n - 1) G and k G + m Q
+#[derive(Clone, Copy)]
+struct Case {
+    modulus: Limbs,
+    a: Limbs,
+    b: Limbs,
+    order: Limbs,
+    g: (Limbs, Limbs),
+    q: (Limbs, Limbs),
+    k: Limbs,
+    m: Limbs,
+    multiple: (Limbs, Limbs),
+    sum: (Limbs, Limbs),
+}
+
+fn is_point(curve: &Curve, t: Jacobian, x: Limbs, y: Limbs) -> bool
+    requires { specs.IsTriple curve.now t }
+{
+    match curve.to_affine(t) {
+        Some(q) => curve.contains(q) && curve.field().number(q.x()).is(x) && curve.field().number(q.y()).is(y),
+        None => false,
+    }
+}
+
+fn is_infinity(curve: &Curve, t: Jacobian) -> bool
+    requires { specs.IsTriple curve.now t }
+{
+    curve.to_affine(t).is_none()
+}
+
+fn agrees(case: &Case) -> bool
+    requires { IsPrime case.now.modulus × case.now.modulus % 2 ≡ 1 }
+{
+    let f = Field::new(case.modulus);
+    let curve = Curve::new(f, f.element(case.a), f.element(case.b));
+    let g = Affine::new(f.element(case.g.0), f.element(case.g.1));
+    let q = Affine::new(f.element(case.q.0), f.element(case.q.1));
+    let negative = Affine::new(g.x(), f.neg(g.y()));
+    let one = curve.jacobian(g);
+    let two = curve.mul(Limbs::new(2, 0, 0, 0, 0, 0), g);
+    let three = curve.mul(Limbs::new(3, 0, 0, 0, 0, 0), g);
+    let last = curve.mul(case.order.minus(Limbs::new(1, 0, 0, 0, 0, 0)).0, g);
+    let same = |t: Jacobian, o: Jacobian| match curve.to_affine(o) {
+        Some(o) => is_point(&curve, t, f.number(o.x()), f.number(o.y())),
+        None => is_infinity(&curve, t),
+    };
+    is_point(&curve, curve.mul(case.k, g), case.multiple.0, case.multiple.1)
+        && is_point(&curve, curve.combine(case.k, g, case.m, q), case.sum.0, case.sum.1)
+        && is_point(&curve, last, f.number(negative.x()), f.number(negative.y()))
+        && is_infinity(&curve, curve.mul(case.order, g))
+        && is_infinity(&curve, curve.mul(Limbs::new(0, 0, 0, 0, 0, 0), g))
+        // The special cases of both additions
+        && same(curve.double(one), two)
+        && same(curve.add(one, one), two)
+        && same(curve.add_affine(one, g), two)
+        && same(curve.add(two, one), three)
+        && same(curve.add_affine(two, g), three)
+        && same(curve.add(three, curve.infinity()), three)
+        && same(curve.add(curve.infinity(), three), three)
+        && same(curve.add_affine(curve.infinity(), g), one)
+        && is_infinity(&curve, curve.add(last, one))
+        && is_infinity(&curve, curve.add_affine(last, g))
+        && is_infinity(&curve, curve.add_affine(one, negative))
+        && !curve.contains(Affine::new(g.x(), f.add(g.y(), f.one())))
+}
+
+/// The curve P-384, where a is -3
+#[test]
+fn of_p384()
+    panics_only_if { ⊤ }
+{
+    let case = Case {
+        modulus: Limbs::new(0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe,
+            0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff),
+        a: Limbs::new(0x00000000fffffffc, 0xffffffff00000000, 0xfffffffffffffffe,
+            0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff),
+        b: Limbs::new(0x2a85c8edd3ec2aef, 0xc656398d8a2ed19d, 0x0314088f5013875a,
+            0x181d9c6efe814112, 0x988e056be3f82d19, 0xb3312fa7e23ee7e4),
+        order: Limbs::new(0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf,
+            0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff),
+        g: (
+            Limbs::new(0x3a545e3872760ab7, 0x5502f25dbf55296c, 0x59f741e082542a38,
+                0x6e1d3b628ba79b98, 0x8eb1c71ef320ad74, 0xaa87ca22be8b0537),
+            Limbs::new(0x7a431d7c90ea0e5f, 0x0a60b1ce1d7e819d, 0xe9da3113b5f0b8c0,
+                0xf8f41dbd289a147c, 0x5d9e98bf9292dc29, 0x3617de4a96262c6f),
+        ),
+        q: (
+            Limbs::new(0x93edb32dae20b925, 0xdb53a213a5862d11, 0x19c1ca4eddd28ec4,
+                0x0d2199ba67819407, 0x2364c565171cc740, 0x373155826a4efb5e),
+            Limbs::new(0xc785bfed6012497c, 0x9767468319f6df0b, 0x189f0985f45ad6d3,
+                0x4a370737dd430896, 0x8ad08797bbdcde6e, 0x00511ab55bc7b868),
+        ),
+        k: Limbs::new(0xdda1494c73cf256d, 0xdb5b5fab8f4d3e27, 0xc7fde805ec99108d,
+            0x73ab48767734d7c1, 0xdae445508201e2bd, 0x309d6b79965eda32),
+        m: Limbs::new(0xcdcc69292f45e678, 0x79cb9e86830c71c2, 0x9d2c67eda13ffe79,
+            0x2fa91425cb008853, 0x7253edc618187993, 0x244caf9c4dabb481),
+        multiple: (
+            Limbs::new(0x89e677919977b456, 0x932baa2b1a06411e, 0x6718ee45e9c599cb,
+                0x65527a29ea89e064, 0x41bd6b8467607bf8, 0x4fd2ef7c1bf5155c),
+            Limbs::new(0x38bcca71ed781007, 0xc1f044a502eeb8eb, 0x61514beb85e3188a,
+                0x26dc241271074ae4, 0x381d923cf60e0b95, 0x9c1e77438d01fb8a),
+        ),
+        sum: (
+            Limbs::new(0x29984b144b1fd092, 0x81eadb04e78b01d3, 0x2c709d071cdbeee0,
+                0x4739f82089f6fc33, 0x83f0823376c5c42a, 0x440c2350523a9671),
+            Limbs::new(0x473d5441e6d5b356, 0xa8e030155b2ed4e4, 0xf811fbfa01a34694,
+                0x857959722f293e54, 0xf5a3dc4650955fdc, 0xc2d340f41ae2b756),
+        ),
+    };
+    let good = agrees(&case);
+    assert!(good);
+}
